@@ -1,2 +1,4 @@
-Pyside6>=6.10.1
-pyserial>=3.5
+# Gauss Meter Python client package requirements
+# Install with: pip install -r requirements.txt
+PySide6-Essentials>=6.10,<7
+pyserial>=3.5,<4
