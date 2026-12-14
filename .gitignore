@@ -1,5 +1,6 @@
 .vscode
 firmware/upload.sh
+firmware/*/.clangd
 hardware/gauss_meter-backups/
 python-client/venv
 python-client/test.py
