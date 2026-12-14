@@ -2,6 +2,7 @@
 #include "stm32f1xx_hal_gpio.h"
 #include "usbd_cdc_if.h"
 #include "TMAG5170.hpp"
+#include "profiling.h"
 #include <cstdio>
 #include <cstring>
 #include <stdint.h>
@@ -31,7 +32,9 @@ void app_main(void) {
     measure_frame frames[USB_BATCH_SIZE];
 
     myTMAG.init();
+#ifndef PROFILING
     HAL_GPIO_WritePin(GPIOB, GPIO_PIN_1, GPIO_PIN_SET);
+#endif
 
     while(1) {
         if(start_measurement_flag) {
@@ -81,7 +84,9 @@ void app_main(void) {
             myTMAG.setOperatingMode(OPERATING_MODE_ActiveMeasureMode);
             myTMAG.enableAlertOutput(true);
 
+#ifndef PROFILING
             HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_SET); // measuring indicator
+#endif
             uint32_t t0 = GetMicros();
 
             int i = 0;
@@ -119,7 +124,9 @@ void app_main(void) {
             myTMAG.setOperatingMode(OPERATING_MODE_ConfigurationMode);
             myTMAG.enableAlertOutput(false);
 
+#ifndef PROFILING
             HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_RESET);   // turn off measuring indicator
+#endif
 
             start_measurement_flag = 0;
         }
