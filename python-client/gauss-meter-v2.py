@@ -42,7 +42,7 @@ class MainWindow(QMainWindow):
         self.sr_cbx_label = QLabel(self)
         self.sr_cbx_label.setText("Select sampling rate for logging:")
         self.sr_cbx = QComboBox(self)
-        self.sr_cbx.addItems(['2500 sps', '1250 sps', '625 sps', '312.5 sps'])
+        self.sr_cbx.addItems(['5000 sps', '2500 sps', '1250 sps', '625 sps', '312.5 sps'])
         self.sr_cbx.currentIndexChanged.connect(self.sr_cbx_changed)
 
         # start, reset buttons
@@ -214,7 +214,7 @@ class MainWindow(QMainWindow):
         self.port_name = self.port_list[index]
     
     def sr_cbx_changed(self, index):
-        self.sampling_rate = int(index) + 2     # 2500 sps -> 010b etc.
+        self.sampling_rate = int(index) + 1     # 2500 sps -> 010b etc.
     
     def range_cbx_changed(self, index):
         self.range = int(index)
@@ -416,6 +416,7 @@ class SerialWorker(QObject):
                 bytes_to_write = self.max_measurements.to_bytes(4, "little")
                 setting_command += bytes_to_write
                 ser.write(setting_command)
+                print(setting_command)
                 print("Setting Sent.")
 
                 # wait for confirmation from STM32
