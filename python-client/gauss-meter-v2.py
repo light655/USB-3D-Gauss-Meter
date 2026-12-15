@@ -1,4 +1,5 @@
 import csv
+import logging
 import sys
 import serial.tools.list_ports
 import time
@@ -6,6 +7,8 @@ import time
 from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QMessageBox
 from PySide6.QtWidgets import QLabel, QComboBox, QPushButton, QLCDNumber, QHBoxLayout, QVBoxLayout, QSizePolicy, QCheckBox, QLineEdit, QFileDialog
 from PySide6.QtCore import QTime, QTimer, QObject, QThread, Signal, Slot, QEventLoop, QMetaObject, Qt
+
+log = logging.getLogger("gauss-meter")
 
 class MainWindow(QMainWindow):
     port_list = []
@@ -210,7 +213,6 @@ class MainWindow(QMainWindow):
     def read_settings(self):
         # read settings from comboboxes and check if any of them are empty
         index = self.port_cbx.currentIndex()
-        print(f"port index: {index}")
         if index < 0:
             QMessageBox.warning(self, "No port selected", "Please select a serial device.")
             return False
@@ -218,13 +220,11 @@ class MainWindow(QMainWindow):
             self.port_name = self.port_list[index]
 
         index = self.range_cbx.currentIndex()
-        print(f"range index: {index}")
         self.range = index
 
         if self.save_checkbox.checkState():
             # only use selected sampling rate in logging mode
             index = self.sr_cbx.currentIndex()
-            print(f"sampling rate index: {index}")
             self.sampling_rate = index + 1
         else:
             # use slowest sampling rate in monitoring mode
@@ -435,15 +435,14 @@ class SerialWorker(QObject):
                 bytes_to_write = self.max_measurements.to_bytes(4, "little")
                 setting_command += bytes_to_write
                 ser.write(setting_command)
-                print(setting_command)
-                print("Setting Sent.")
+                log.debug("Setting command sent: %s", setting_command)
 
                 # wait for confirmation from STM32
                 bytes_read = b"0"
                 while bytes_read != b"D" and not self._stop_requested:
                     bytes_read = ser.read(1)
                     time.sleep(0.01)
-                print("Setting Completed.")
+                log.debug("Setting confirmed.")
 
                 i_batch = 0
                 expected_bytes = min(self.max_measurements, self.serial_batch_size) * self.frame_size + 1
@@ -455,15 +454,15 @@ class SerialWorker(QObject):
                         ser.write(b"S")
                         break
 
-                    print(f"ser.in_waiting={ser.in_waiting}")
+                    log.debug("ser.in_waiting=%d", ser.in_waiting)
                     raw_data = ser.read(expected_bytes)
                     if len(raw_data) < expected_bytes:
-                        print(f"Short read ({len(raw_data)} bytes), stopping.")
+                        log.warning("Short read (%d of %d bytes), stopping.", len(raw_data), expected_bytes)
                         break
 
                     # +1 for block length info at 0th byte
                     block_length = raw_data[0]
-                    print(f"block_length={block_length}")
+                    log.debug("block_length=%d", block_length)
 
                     for i in range(block_length):
                         block_begin = i * self.frame_size + 1       # block begin index in buffer
@@ -487,21 +486,19 @@ class SerialWorker(QObject):
                         expected_bytes = self.serial_batch_size * self.frame_size + 1
                     else:       # if the last batch is shorter than the serial batch size
                         expected_bytes = left_bytes * self.frame_size + 1
-                    
-                    # print(f"expected_bytes={expected_bytes}")
-                    # print(f"i_batch*serial_batch_size={i_batch*self.serial_batch_size}")
-                
+
                 if writer and len(self.buffer):
                     writer.writerows(self.buffer)
                     self.buffer.clear()
                     self.clock.emit(self.latest_data)
 
-        except Exception as e:
+        except Exception:
+            log.exception("Logging failed")
             QMessageBox.critical(None, "Port Error", "Something went wrong. Please check port selection.")
         finally:
             if f:
                 f.close()
-            print("serial worker finished")
+            log.debug("Serial worker finished.")
             self.finished.emit()
 
 
@@ -587,6 +584,13 @@ class MonitorWorker(QObject):
 
 
 if __name__ == "__main__":
+    # show debug messages only when started with --debug
+    debug = "--debug" in sys.argv
+    logging.basicConfig(
+        level=logging.DEBUG if debug else logging.WARNING,
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
+
     app = QApplication(sys.argv)
     window = MainWindow()
     window.show()
