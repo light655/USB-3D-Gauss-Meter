@@ -85,7 +85,7 @@ void app_main(void) {
             myTMAG.enableAlertOutput(true);
 
 #ifdef PROFILING
-            PROF1_HIGH();
+            ;
 #else
             HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_SET); // measuring indicator
 #endif
@@ -110,7 +110,13 @@ void app_main(void) {
                 if((i + 1) % USB_BATCH_SIZE == 0) {   // send batch of measurements through USB
                     usb_tx_buf_len = USB_BATCH_SIZE * sizeof(measure_frame) + 1;
                     usb_tx_buf[0] = USB_BATCH_SIZE;  // first byte indicates number of frames in the batch
+#ifdef PROFILING
+                    PROF1_HIGH();
+#endif
                     memcpy(usb_tx_buf + 1, frames, USB_BATCH_SIZE * sizeof(measure_frame));
+#ifdef PROFILING
+                    PROF1_LOW();
+#endif
                     CDC_Transmit_FS(usb_tx_buf, usb_tx_buf_len);
                 }
 
@@ -132,7 +138,7 @@ void app_main(void) {
             myTMAG.enableAlertOutput(false);
 
 #ifdef PROFILING
-            PROF1_LOW();
+            ;
 #else
             HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_RESET);   // turn off measuring indicator
 #endif
