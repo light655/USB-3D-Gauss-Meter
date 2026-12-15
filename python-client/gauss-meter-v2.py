@@ -50,7 +50,7 @@ class MainWindow(QMainWindow):
         self.start_button.clicked.connect(self.start_pressed)
         self.reset_button = QPushButton("Reset")
         self.reset_button.setEnabled(False)
-        self.reset_button.clicked.connect(self.reset_state)
+        self.reset_button.clicked.connect(self.request_stop)
 
         # layout the three buttons in a horizontal row
         self.button_container = QWidget()
@@ -283,7 +283,7 @@ class MainWindow(QMainWindow):
         self.thread.started.connect(self.worker.run)
         self.worker.clock.connect(self.update_lcd)
         self.worker.finished.connect(self.thread.quit)
-        self.worker.finished.connect(self.logging_finished)
+        self.worker.finished.connect(self.measurement_finished)
         self.worker.finished.connect(self.worker.deleteLater)
         self.thread.finished.connect(self.thread.deleteLater)
         self.worker.error.connect(self.show_error)
@@ -322,7 +322,7 @@ class MainWindow(QMainWindow):
         self.thread.started.connect(self.worker.start)
         self.worker.clock.connect(self.update_lcd)
         self.worker.finished.connect(self.thread.quit)
-        self.worker.finished.connect(self.reset_state)
+        self.worker.finished.connect(self.measurement_finished)
         self.worker.finished.connect(self.worker.deleteLater)
         self.thread.finished.connect(self.thread.deleteLater)
         self.worker.error.connect(self.show_error)
@@ -331,47 +331,26 @@ class MainWindow(QMainWindow):
         self.thread.start()
 
 
-    def reset_state(self):
-        if self.worker:
-            # Disconnect reset_state to avoid re-entry.
-            try:
-                self.worker.finished.disconnect(self.reset_state)
-            except RuntimeError:
-                pass  # Ignore if not connected
+    def request_stop(self):
+        # ask the work to stop when the reset button is pressed
+        if not self.worker:     # if the worker isn't active, do nothing
+            return
 
-            # Use an event loop to wait for the worker to finish.
-            loop = QEventLoop()
-            self.worker.finished.connect(loop.quit)
-            
+        self.reset_button.setEnabled(False)     # disable the reset button after pressed
+
+        try:
             # Request the worker to stop.
             if isinstance(self.worker, MonitorWorker):
                  QMetaObject.invokeMethod(self.worker, "stop", Qt.QueuedConnection)
             else:
                  self.worker.stop() # Direct call for SerialWorker
-
-            loop.exec() # Block until worker emits finished.
-
-        if self.thread:
-            self.thread.wait(2000) # Wait for thread to finish, with timeout.
-
-        self.busy_measuring = False
-
-        # enable inputs after reset
-        self.port_cbx.setEnabled(True)
-        self.sr_cbx.setEnabled(True)
-        self.range_cbx.setEnabled(True)
-        self.save_checkbox.setEnabled(True)
-        self.file_lineedit.setEnabled(True)
-        self.browse_button.setEnabled(True)
-        self.max_lineedit.setEnabled(True)
-        self.start_button.setEnabled(True)
-        self.reset_button.setEnabled(False)
-        
-        self.worker = None
-        self.thread = None
+        except RuntimeError:
+            # This handles the brief moment when the worker has just finished but measurement_finished hasn't cleaned up the states
+            pass
 
 
-    def logging_finished(self):
+    @Slot()
+    def measurement_finished(self):
         if self.thread:
             self.thread.quit()
             self.thread.wait(2000) # Wait for thread to finish, with timeout.
@@ -380,14 +359,13 @@ class MainWindow(QMainWindow):
 
         # enable inputs after reset
         self.port_cbx.setEnabled(True)
-        self.sr_cbx.setEnabled(True)
         self.range_cbx.setEnabled(True)
         self.save_checkbox.setEnabled(True)
-        self.file_lineedit.setEnabled(True)
-        self.browse_button.setEnabled(True)
-        self.max_lineedit.setEnabled(True)
         self.start_button.setEnabled(True)
         self.reset_button.setEnabled(False)
+
+        # enable sampling rage combobox if the save checkbox is checked
+        self.toggle_save_options()
         
         self.worker = None
         self.thread = None
@@ -552,8 +530,12 @@ class MonitorWorker(QObject):
 
         if self._timer:
             self._timer.stop()
-        if self.ser and self.ser.is_open:
-            self.ser.close()
+
+        try:
+            if self.ser and self.ser.is_open:
+                self.ser.close()
+        except Exception as e:
+            log.debug("Closing the port failed", exc_info=True)
         self.finished.emit()
 
     @Slot()
@@ -588,8 +570,10 @@ class MonitorWorker(QObject):
 
             self.clock.emit([Bx, By, Bz])
 
-        except serial.SerialException:
+        except Exception as e:
             # This can happen if the device is unplugged.
+            log.error("Lost connection to %s: %s", self.port_name, e)
+            self.error.emit(f"Lost connection to {self.port_name}: {e}")
             self.stop()
 
 
