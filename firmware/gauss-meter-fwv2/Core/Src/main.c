@@ -46,9 +46,6 @@
 SPI_HandleTypeDef hspi1;
 
 /* USER CODE BEGIN PV */
-uint8_t usb_tx_buf[USB_BUF_LEN];
-uint16_t usb_tx_buf_len;
-
 uint8_t usb_rx_buf[USB_BUF_LEN];
 uint16_t usb_rx_buf_len;
 volatile uint8_t usb_rx_flag = 0;

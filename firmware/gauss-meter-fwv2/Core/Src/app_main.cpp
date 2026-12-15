@@ -3,6 +3,8 @@
 #include "usbd_cdc_if.h"
 #include "TMAG5170.hpp"
 #include "profiling.h"
+#include "usbd_def.h"
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <stdint.h>
@@ -17,8 +19,16 @@ union measure_frame {   // frame to hold 1 measurement data
     char arr[10];       // unioned with char array for easier iteration when sending data through USB
 };
 
-extern uint8_t usb_tx_buf[USB_BUF_LEN];
-extern uint16_t usb_tx_buf_len;
+struct __attribute__((aligned(4))) usb_batch {  // struct to hold the data that will be sent through USB at once
+    uint8_t pad[3];
+    uint8_t count;
+    measure_frame frames[USB_BATCH_SIZE];
+};
+static_assert(alignof(usb_batch) >= 4, "usb_batch must be 4-byte aligned");
+static_assert(offsetof(usb_batch, count) == 3, "count must sit just before frames");
+static_assert(offsetof(usb_batch, frames) == 4, "frames must be 4-byte aligned");
+
+static struct usb_batch batches[2];    // two batches to prevent writing and reading at the same time
 
 extern uint8_t usb_rx_buf[USB_BUF_LEN];
 extern uint16_t usb_rx_buf_len;
@@ -29,7 +39,6 @@ extern volatile uint8_t alert_flag;
 
 void app_main(void) {
     TMAG5170 myTMAG;
-    measure_frame frames[USB_BATCH_SIZE];
 
     myTMAG.init();
 #ifndef PROFILING
@@ -84,15 +93,15 @@ void app_main(void) {
             myTMAG.setOperatingMode(OPERATING_MODE_ActiveMeasureMode);
             myTMAG.enableAlertOutput(true);
 
-#ifdef PROFILING
-            ;
-#else
+#ifndef PROFILING
             HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_SET); // measuring indicator
 #endif
             uint32_t t0 = GetMicros();
 
             int i = 0;
             int index;
+            int which_batch = 0;
+            struct usb_batch *writing_batch = &batches[which_batch];
             while(i < max_measurements && start_measurement_flag) {
                 while(!alert_flag && start_measurement_flag);   // wait for alert flag to be set by EXTI interrupt
                 if(!start_measurement_flag) break;
@@ -101,23 +110,26 @@ void app_main(void) {
                 PROF0_HIGH();
 #endif
                 index = i % USB_BATCH_SIZE;
-                // frames[i % USB_BATCH_SIZE].S.t1 = HAL_GetTick() * 1000; // temporary solution
-                frames[index].S.t1 = GetMicros() - t0;
-                frames[index].S.Bx = myTMAG.readXRaw();
-                frames[index].S.By = myTMAG.readYRaw();
-                frames[index].S.Bz = myTMAG.readZRaw();
+                union measure_frame *this_frame = &writing_batch->frames[index];
+
+                this_frame->S.t1 = GetMicros() - t0;
+                this_frame->S.Bx = myTMAG.readXRaw();
+                this_frame->S.By = myTMAG.readYRaw();
+                this_frame->S.Bz = myTMAG.readZRaw();
 
                 if((i + 1) % USB_BATCH_SIZE == 0) {   // send batch of measurements through USB
-                    usb_tx_buf_len = USB_BATCH_SIZE * sizeof(measure_frame) + 1;
-                    usb_tx_buf[0] = USB_BATCH_SIZE;  // first byte indicates number of frames in the batch
 #ifdef PROFILING
                     PROF1_HIGH();
 #endif
-                    memcpy(usb_tx_buf + 1, frames, USB_BATCH_SIZE * sizeof(measure_frame));
+                    writing_batch->count = USB_BATCH_SIZE;
+                    uint16_t len = 1 + USB_BATCH_SIZE * sizeof(measure_frame);
+                    while (CDC_Transmit_FS(&writing_batch->count, len) == USBD_BUSY);
+                        // wait if the previous batch is still going out
+                    which_batch ^= 1;   // switch to the other batch
+                    writing_batch = &batches[which_batch];
 #ifdef PROFILING
                     PROF1_LOW();
 #endif
-                    CDC_Transmit_FS(usb_tx_buf, usb_tx_buf_len);
                 }
 
                 i++;
@@ -127,19 +139,17 @@ void app_main(void) {
             }
 
             if((i % USB_BATCH_SIZE) != 0) {     // deal with remaining unsent data
-                usb_tx_buf_len = (i % USB_BATCH_SIZE) * sizeof(measure_frame) + 1;
-                usb_tx_buf[0] = i % USB_BATCH_SIZE;
-                memcpy(usb_tx_buf + 1, frames, (i % USB_BATCH_SIZE) * sizeof(measure_frame));
-                CDC_Transmit_FS(usb_tx_buf, usb_tx_buf_len);
+                writing_batch->count = i % USB_BATCH_SIZE;
+                uint16_t len = (i % USB_BATCH_SIZE) * sizeof(measure_frame) + 1;
+                while (CDC_Transmit_FS(&writing_batch->count, len) == USBD_BUSY);
+                    // wait if the previous batch is still going out
             }
 
             myTMAG.enableMagneticChannel(false, false, false);
             myTMAG.setOperatingMode(OPERATING_MODE_ConfigurationMode);
             myTMAG.enableAlertOutput(false);
 
-#ifdef PROFILING
-            ;
-#else
+#ifndef PROFILING
             HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_RESET);   // turn off measuring indicator
 #endif
 
