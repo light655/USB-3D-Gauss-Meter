@@ -22,7 +22,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "profiling.h"
 #include "usbd_cdc_if.h"
 #include <stdint.h>
 /* USER CODE END Includes */

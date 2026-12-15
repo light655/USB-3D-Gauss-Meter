@@ -84,7 +84,9 @@ void app_main(void) {
             myTMAG.setOperatingMode(OPERATING_MODE_ActiveMeasureMode);
             myTMAG.enableAlertOutput(true);
 
-#ifndef PROFILING
+#ifdef PROFILING
+            PROF1_HIGH();
+#else
             HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_SET); // measuring indicator
 #endif
             uint32_t t0 = GetMicros();
@@ -95,7 +97,9 @@ void app_main(void) {
                 while(!alert_flag && start_measurement_flag);   // wait for alert flag to be set by EXTI interrupt
                 if(!start_measurement_flag) break;
                 alert_flag = 0;    // reset alert flag
-
+#ifdef PROFILING
+                PROF0_HIGH();
+#endif
                 index = i % USB_BATCH_SIZE;
                 // frames[i % USB_BATCH_SIZE].S.t1 = HAL_GetTick() * 1000; // temporary solution
                 frames[index].S.t1 = GetMicros() - t0;
@@ -111,6 +115,9 @@ void app_main(void) {
                 }
 
                 i++;
+#ifdef PROFILING
+                PROF0_LOW();
+#endif
             }
 
             if((i % USB_BATCH_SIZE) != 0) {     // deal with remaining unsent data
@@ -124,7 +131,9 @@ void app_main(void) {
             myTMAG.setOperatingMode(OPERATING_MODE_ConfigurationMode);
             myTMAG.enableAlertOutput(false);
 
-#ifndef PROFILING
+#ifdef PROFILING
+            PROF1_LOW();
+#else
             HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_RESET);   // turn off measuring indicator
 #endif
 
