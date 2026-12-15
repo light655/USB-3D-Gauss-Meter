@@ -29,21 +29,18 @@ class MainWindow(QMainWindow):
         self.port_cbx_label = QLabel(self)
         self.port_cbx_label.setText("Please select a serial device.")
         self.port_cbx = QComboBox(self)
-        self.port_cbx.currentIndexChanged.connect(self.port_cbx_changed)
 
         # Range selection combo box
         self.range_cbx_label = QLabel(self)
         self.range_cbx_label.setText("Select measurement range:")
         self.range_cbx = QComboBox(self)
         self.range_cbx.addItems(["75mT", "150mT", "300mT"])
-        self.range_cbx.currentIndexChanged.connect(self.range_cbx_changed)
 
         # Sampling rate selection combo box
         self.sr_cbx_label = QLabel(self)
         self.sr_cbx_label.setText("Select sampling rate for logging:")
         self.sr_cbx = QComboBox(self)
         self.sr_cbx.addItems(['5000 sps', '2500 sps', '1250 sps', '625 sps', '312.5 sps'])
-        self.sr_cbx.currentIndexChanged.connect(self.sr_cbx_changed)
 
         # start, reset buttons
         self.start_button = QPushButton("Start")
@@ -209,15 +206,31 @@ class MainWindow(QMainWindow):
         else:                                   # if the selected port doesn't exist
             self.port_cbx.setCurrentIndex(-1)   # don't select any port
         self.port_cbx.blockSignals(False)       # unblock selection signals
-    
-    def port_cbx_changed(self, index):
-        self.port_name = self.port_list[index]
-    
-    def sr_cbx_changed(self, index):
-        self.sampling_rate = int(index) + 1     # 2500 sps -> 010b etc.
-    
-    def range_cbx_changed(self, index):
-        self.range = int(index)
+
+    def read_settings(self):
+        # read settings from comboboxes and check if any of them are empty
+        index = self.port_cbx.currentIndex()
+        print(f"port index: {index}")
+        if index < 0:
+            QMessageBox.warning(self, "No port selected", "Please select a serial device.")
+            return False
+        else:
+            self.port_name = self.port_list[index]
+
+        index = self.range_cbx.currentIndex()
+        print(f"range index: {index}")
+        self.range = index
+
+        if self.save_checkbox.checkState():
+            # only use selected sampling rate in logging mode
+            index = self.sr_cbx.currentIndex()
+            print(f"sampling rate index: {index}")
+            self.sampling_rate = index + 1
+        else:
+            # use slowest sampling rate in monitoring mode
+            self.sampling_rate = 5
+
+        return True
     
     @Slot(list)
     def update_lcd(self, data_list):
@@ -234,6 +247,9 @@ class MainWindow(QMainWindow):
             self.start_monitor()
 
     def start_logging(self):
+        if not self.read_settings():    # read settings and stop if any of them are empty
+            return
+
         # read max measurements if provided, otherwise default to 1000
         if self.max_lineedit.text().strip():
             try:
@@ -275,6 +291,9 @@ class MainWindow(QMainWindow):
         self.thread.start()
 
     def start_monitor(self):
+        if not self.read_settings():    # read settings and stop if any of them are empty
+            return
+
         # disable inputs to prevent changes during monitoring
         self.port_cbx.setEnabled(False)
         self.sr_cbx.setEnabled(False)
