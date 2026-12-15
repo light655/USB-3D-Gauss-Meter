@@ -286,9 +286,14 @@ class MainWindow(QMainWindow):
         self.worker.finished.connect(self.logging_finished)
         self.worker.finished.connect(self.worker.deleteLater)
         self.thread.finished.connect(self.thread.deleteLater)
+        self.worker.error.connect(self.show_error)
 
         self.busy_measuring = True
         self.thread.start()
+
+    @Slot(str)
+    def show_error(self, message):
+        QMessageBox.critical(self, "Error", message)
 
     def start_monitor(self):
         if not self.read_settings():    # read settings and stop if any of them are empty
@@ -320,6 +325,7 @@ class MainWindow(QMainWindow):
         self.worker.finished.connect(self.reset_state)
         self.worker.finished.connect(self.worker.deleteLater)
         self.thread.finished.connect(self.thread.deleteLater)
+        self.worker.error.connect(self.show_error)
 
         self.busy_measuring = True
         self.thread.start()
@@ -390,6 +396,7 @@ class MainWindow(QMainWindow):
 class SerialWorker(QObject):
     finished = Signal()
     clock = Signal(list)
+    error = Signal(str)
 
     latest_data = [0, 0, 0]
 
@@ -494,7 +501,7 @@ class SerialWorker(QObject):
 
         except Exception:
             log.exception("Logging failed")
-            QMessageBox.critical(None, "Port Error", "Something went wrong. Please check port selection.")
+            self.error.emit("Something went wrong. Please check port selection.")
         finally:
             if f:
                 f.close()
@@ -505,6 +512,7 @@ class SerialWorker(QObject):
 class MonitorWorker(QObject):
     finished = Signal()
     clock = Signal(list)
+    error = Signal(str)
 
     def __init__(self, port_name, measuring_range=0, buadrate=115200):
         super().__init__()
@@ -531,7 +539,9 @@ class MonitorWorker(QObject):
             self.ser = serial.Serial(self.port_name, self.buadrate, timeout=0.5)
             self._timer.start(250)
         except serial.SerialException as e:
-            QMessageBox.critical(None, "Port Error", f"Failed to open port {self.port_name}.\n{e}")
+            # QMessageBox.critical(None, "Port Error", f"Failed to open port {self.port_name}.\n{e}")
+            log.error("Failed to open port %s: %s", self.port_name, e)
+            self.error.emit(f"Failed to open port {self.port_name}.\n{e}")
             self.finished.emit()
 
     @Slot()
