@@ -1,0 +1,3 @@
+# Extra packages for developing the client, on top of requirements.txt
+# Install with: pip install -r requirements.txt -r requirements-dev.txt
+pytest>=8,<10

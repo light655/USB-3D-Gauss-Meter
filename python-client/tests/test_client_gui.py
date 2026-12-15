@@ -1,0 +1,106 @@
+"""Tests of the client's measurement flow, using a fake meter instead of hardware.
+
+Run from the python-client folder with:
+    python -m pytest
+
+The fixtures (gui, fake_meter) are defined in conftest.py.
+"""
+import csv
+import sys
+
+import pytest
+
+
+# monitoring --------------------------------------------------------------
+
+def test_reset_stops_monitoring(gui):
+    gui.start_monitoring()
+    assert gui.window.reset_button.isEnabled()
+
+    gui.window.reset_button.click()
+    gui.wait_until_stopped()
+
+    gui.assert_idle()
+    assert gui.boxes == []
+
+
+@pytest.mark.parametrize("how", [
+    "serial",
+    pytest.param("termios", marks=pytest.mark.skipif(
+        not sys.platform.startswith("linux"), reason="termios error is Linux-specific")),
+])
+def test_unplug_shows_error_and_recovers(gui, fake_meter, how):
+    gui.start_monitoring()
+    gui.process_events(0.3)
+
+    fake_meter.unplugged = how
+    gui.wait_until(lambda: gui.boxes or gui.slot_errors,
+                   "no error box after the meter was unplugged")
+    gui.wait_until(lambda: gui.window.worker is None or gui.slot_errors,
+                   "monitoring did not stop after the meter was unplugged")
+
+    assert len(gui.boxes) == 1
+    assert "Lost connection" in gui.boxes[0][1]
+    gui.assert_idle()
+
+    # Reset must do nothing harmful afterwards, and Start must work again
+    gui.window.reset_button.click()
+    fake_meter.unplugged = None
+    fake_meter.commands.clear()
+    gui.start_monitoring()
+    assert gui.window.worker is not None
+
+
+def test_port_that_cannot_be_opened(gui, fake_meter):
+    fake_meter.fail_to_open = True
+    gui.window.save_checkbox.setChecked(False)
+    gui.window.start_button.click()
+
+    gui.wait_until_stopped("client did not give up")
+    assert len(gui.boxes) == 1
+    assert "Failed to open port" in gui.boxes[0][1]
+    gui.assert_idle()
+
+
+def test_reset_keeps_logging_controls_disabled(gui):
+    """In monitoring mode, the logging-only controls should stay disabled after Reset."""
+    gui.start_monitoring()
+    gui.window.reset_button.click()
+    gui.wait_until_stopped()
+
+    assert not gui.window.sr_cbx.isEnabled()
+    assert not gui.window.file_lineedit.isEnabled()
+
+
+# logging -----------------------------------------------------------------
+
+def test_logging_writes_every_sample(gui):
+    path = gui.start_logging(count=200)
+    gui.wait_until_stopped("logging did not finish")
+    gui.assert_idle()
+    assert gui.boxes == []
+
+    with open(path, newline="") as f:
+        rows = list(csv.reader(f))
+    assert rows[0] == ["time", "Bx", "By", "Bz"]
+    assert len(rows) - 1 == 200
+    assert rows[1] == ["0", "0.23", "-0.23", "0.00"]     # 100 counts at 75 mT range
+    assert rows[-1][0] == str(199 * 200)
+
+
+def test_first_measurement_sends_selected_rate(gui, fake_meter):
+    """Regression test: the first measurement used to send 2500 sps for 5000 sps."""
+    gui.start_logging(count=10, rate_index=0)       # first item: 5000 sps
+    gui.wait_until_stopped()
+
+    assert fake_meter.commands[0][:2] == b"H\x01"
+
+
+def test_reset_stops_logging(gui, fake_meter):
+    gui.start_logging(count=10_000_000)
+    gui.wait_until(lambda: fake_meter.commands, "client never sent a setting command")
+    gui.process_events(0.2)
+
+    gui.window.reset_button.click()
+    gui.wait_until_stopped("logging did not stop")
+    gui.assert_idle()

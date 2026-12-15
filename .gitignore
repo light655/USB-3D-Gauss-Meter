@@ -5,7 +5,7 @@ hardware/gauss_meter-backups/
 python-client/venv
 python-client/test.py
 python-client/test.csv
-python-client/__pycache__/
+__pycache__/
 python-client/*.zip
 *.FCBak
 shell/shell_v2-multi.3mf
