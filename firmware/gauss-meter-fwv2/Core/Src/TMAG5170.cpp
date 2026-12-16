@@ -14,6 +14,7 @@
 #include "stm32f103xb.h"
 #include "stm32f1xx_hal_gpio.h"
 #include "stm32f1xx_hal_spi.h"
+#include <stdint.h>
 
 /**
  * @brief Construct a new TMAG5170::TMAG5170 object
@@ -77,7 +78,22 @@ uint32_t TMAG5170::exchangeFrame(uint32_t frame) {
 #ifdef PROFILING
     PROF1_HIGH();
 #endif
-    HAL_SPI_TransmitReceive(&hspi1, send_frame.byte_arr, receive_frame.byte_arr, 4, 10);
+    // enable SPI
+    SPI1->CR1 |= SPI_CR1_SPE;
+
+    // loop through 4 bytes
+    for (int i = 0; i < 4; i++) {
+        while (!(SPI1->SR & SPI_SR_TXE_Msk));           // wait until TX buffer is empty
+        SPI1->DR = (uint16_t)send_frame.byte_arr[i];    // write one byte to the TX buffer
+
+        while (!(SPI1->SR & SPI_SR_RXNE_Msk));          // wait until RX buffer is not empty
+        receive_frame.byte_arr[i] = SPI1->DR;
+    }
+
+    // disable SPI
+    while (!(SPI1->SR & SPI_SR_TXE_Msk));   // wait for TXE = 1 (ref. manual 21.3.5)
+    while (SPI1->SR & SPI_SR_BSY_Msk);      // wait for BSY = 0 (ref. manual 21.3.5)
+    SPI1->CR1 &= ~SPI_CR1_SPE;
 #ifdef PROFILING
     PROF1_LOW();
 #endif
