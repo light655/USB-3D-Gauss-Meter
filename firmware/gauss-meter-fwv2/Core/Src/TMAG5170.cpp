@@ -361,7 +361,9 @@ int16_t TMAG5170::readXRaw(bool start_conversion_spi) {
  * @return The raw 16-bit value in the Y_CH_RESULT register.
  */
 int16_t TMAG5170::readYRaw(bool start_conversion_spi) {
-    return readRegister(Y_CH_RESULT, start_conversion_spi);
+    uint32_t read_frame = start_conversion_spi ? Y_READ_FRAME_START : Y_READ_FRAME_NOSTART;
+    TMAG5170_registers[Y_CH_RESULT] = readWithFrame(read_frame);
+    return TMAG5170_registers[Y_CH_RESULT];
 }
 
 /**
@@ -371,7 +373,9 @@ int16_t TMAG5170::readYRaw(bool start_conversion_spi) {
  * @return The raw 16-bit value in the Z_CH_RESULT register.
  */
 int16_t TMAG5170::readZRaw(bool start_conversion_spi) {
-    return readRegister(Z_CH_RESULT, start_conversion_spi);
+    uint32_t read_frame = start_conversion_spi ? Z_READ_FRAME_START : Z_READ_FRAME_NOSTART;
+    TMAG5170_registers[Z_CH_RESULT] = readWithFrame(read_frame);
+    return TMAG5170_registers[Z_CH_RESULT];
 }
 
 /**
