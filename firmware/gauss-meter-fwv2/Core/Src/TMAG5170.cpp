@@ -16,6 +16,61 @@
 #include "stm32f1xx_hal_spi.h"
 #include <stdint.h>
 
+namespace {
+    /**
+    * @brief Generate CRC for SPI communication.
+    * 
+    * @param data 32-bit data to generate CRC for. The last four bits should be all 0's.
+    * @return uint32_t containing the four CRC bits.
+    */
+    constexpr uint32_t generateCRC(uint32_t data) {
+        uint32_t TMAG5170_CRC = 0xf;     // least significant 4 bits are the shift register
+
+        for(int i = 0; i < 32; i++) {
+            uint32_t inv = ((data & 0x80000000) >> 31) ^ ((TMAG5170_CRC & 0x8) >> 3);
+                // XOR MSB of data and shift register
+            uint32_t poly = (inv << 1) | inv;
+                // polynomial = x^4 + x + 1
+            uint32_t XORed = (TMAG5170_CRC << 1) ^ poly;
+            TMAG5170_CRC = XORed & 0xf;
+            data <<= 1;
+        }    
+
+        return TMAG5170_CRC;
+    }
+
+    constexpr uint32_t generateReadFrame(uint8_t offset, bool start_conversion_spi) {
+        uint32_t read_frame = ((uint32_t)offset | TMAG5170_READ_REG) << 24;
+        if (start_conversion_spi) read_frame |= START_CONVERSION;
+        return read_frame | generateCRC(read_frame);
+    }
+
+    // constant for readRaw functions to cut outbound CRC calculation time.
+    constexpr uint32_t X_READ_FRAME_NOSTART = generateReadFrame(X_CH_RESULT, false);
+    constexpr uint32_t X_READ_FRAME_START = generateReadFrame(X_CH_RESULT, true);
+    constexpr uint32_t Y_READ_FRAME_NOSTART = generateReadFrame(Y_CH_RESULT, false);
+    constexpr uint32_t Y_READ_FRAME_START = generateReadFrame(Y_CH_RESULT, true);
+    constexpr uint32_t Z_READ_FRAME_NOSTART = generateReadFrame(Z_CH_RESULT, false);
+    constexpr uint32_t Z_READ_FRAME_START = generateReadFrame(Z_CH_RESULT, true);
+
+    /**
+    * @brief Check the CRC of the received frame.
+    * 
+    * @param received_frame 32-bit data of the received frame.
+    * @return Return nonzero value if CRC is incorrect. 
+    */
+    int checkCRC(uint32_t received_frame) {
+        uint32_t received_CRC_calculated = generateCRC(received_frame & 0xfffffff0);
+            // clear the CRC bits and calculate the CRC
+        if(received_CRC_calculated != (received_frame & 0xf)) {
+            // calculated CRC does not match the actual received bits
+            return 1;
+        } else {
+            return 0;
+        }
+    }
+}
+
 /**
  * @brief Construct a new TMAG5170::TMAG5170 object
  * 
@@ -23,45 +78,6 @@
 TMAG5170::TMAG5170(void) {
 
     return;
-}
-
-/**
- * @brief Generate CRC for SPI communication.
- * 
- * @param data 32-bit data to generate CRC for. The last four bits should be all 0's.
- * @return uint32_t containing the four CRC bits.
- */
-uint32_t TMAG5170::generateCRC(uint32_t data) {
-    uint32_t TMAG5170_CRC = 0xf;     // least significant 4 bits are the shift register
-
-    for(int i = 0; i < 32; i++) {
-        uint32_t inv = ((data & 0x80000000) >> 31) ^ ((TMAG5170_CRC & 0x8) >> 3);
-            // XOR MSB of data and shift register
-        uint32_t poly = (inv << 1) | inv;
-            // polynomial = x^4 + x + 1
-        uint32_t XORed = (TMAG5170_CRC << 1) ^ poly;
-        TMAG5170_CRC = XORed & 0xf;
-        data <<= 1;
-    }    
-
-    return TMAG5170_CRC;
-}
-
-/**
- * @brief Check the CRC of the received frame.
- * 
- * @param received_frame 32-bit data of the received frame.
- * @return Return nonzero value if CRC is incorrect. 
- */
-int TMAG5170::checkCRC(uint32_t received_frame) {
-    uint32_t received_CRC_calculated = generateCRC(received_frame & 0xfffffff0);
-        // clear the CRC bits and calculate the CRC
-    if(received_CRC_calculated != (received_frame & 0xf)) {
-        // calculated CRC does not match the actual received bits
-        return 1;
-    } else {
-        return 0;
-    }
 }
 
 /**
@@ -75,9 +91,6 @@ uint32_t TMAG5170::exchangeFrame(uint32_t frame) {
     send_frame.data32 = __builtin_bswap32(frame);   // swap the bytes to match the order when viewed as array
 
     HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4, GPIO_PIN_RESET);
-#ifdef PROFILING
-    PROF1_HIGH();
-#endif
     // enable SPI
     SPI1->CR1 |= SPI_CR1_SPE;
 
@@ -94,9 +107,6 @@ uint32_t TMAG5170::exchangeFrame(uint32_t frame) {
     while (!(SPI1->SR & SPI_SR_TXE_Msk));   // wait for TXE = 1 (ref. manual 21.3.5)
     while (SPI1->SR & SPI_SR_BSY_Msk);      // wait for BSY = 0 (ref. manual 21.3.5)
     SPI1->CR1 &= ~SPI_CR1_SPE;
-#ifdef PROFILING
-    PROF1_LOW();
-#endif
     HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4, GPIO_PIN_SET);
 
     // update ERROR_STAT, containing the first received byte and the upper 4 bits of the last received byte.
@@ -104,6 +114,18 @@ uint32_t TMAG5170::exchangeFrame(uint32_t frame) {
     ERROR_STAT <<= 4;
     ERROR_STAT |= ((uint16_t)receive_frame.byte_arr[3] & 0xf0) >> 4;
     return __builtin_bswap32(receive_frame.data32);
+}
+
+uint16_t TMAG5170::readWithFrame(uint32_t frame) {
+    uint32_t received_frame;
+    do {
+        received_frame = exchangeFrame(frame);
+    } while(checkCRC(received_frame) != 0);
+
+    received_frame >>= 8;               // extract the middle two bytes for the register content
+    received_frame &= 0xffff;
+    uint16_t register_content = (uint16_t)received_frame;
+    return register_content;
 }
 
 /**
@@ -114,20 +136,9 @@ uint32_t TMAG5170::exchangeFrame(uint32_t frame) {
  * @return Register content read from the TMAG5170.
  */
 uint16_t TMAG5170::readRegister(uint8_t offset, bool start_conversion_spi) {
-    uint32_t sent_frame = ((uint32_t)offset | TMAG5170_READ_REG) << 24;
-    if(start_conversion_spi) sent_frame |= START_CONVERSION;
-    sent_frame |= generateCRC(sent_frame);
-
-    uint32_t received_frame;
-    do {
-        received_frame = exchangeFrame(sent_frame);
-    } while(checkCRC(received_frame) != 0);
-
-    received_frame >>= 8;               // extract the middle two bytes for the register content
-    received_frame &= 0xffff;
-    uint16_t register_content = (uint16_t)received_frame;
-    TMAG5170_registers[offset] = register_content;
-    return register_content;
+    uint32_t sent_frame = generateReadFrame(offset, start_conversion_spi);
+    TMAG5170_registers[offset] = readWithFrame(sent_frame);
+    return TMAG5170_registers[offset];
 }
 
 /**
@@ -338,7 +349,9 @@ void TMAG5170:: enableAlertOutput(bool enable) {
  * @return The raw 16-bit value in the X_CH_RESULT register.
  */
 int16_t TMAG5170::readXRaw(bool start_conversion_spi) {
-    return readRegister(X_CH_RESULT, start_conversion_spi);
+    uint32_t read_frame = start_conversion_spi ? X_READ_FRAME_START : X_READ_FRAME_NOSTART;
+    TMAG5170_registers[X_CH_RESULT] = readWithFrame(read_frame);
+    return TMAG5170_registers[X_CH_RESULT];
 }
 
 /**

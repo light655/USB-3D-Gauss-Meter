@@ -14,6 +14,7 @@
 
 #include "stm32f1xx_hal.h"
 #include "stm32f1xx_hal_spi.h"
+#include <cstdint>
 
 // -------------------- Register offset --------------------
 /** @brief Use READ_REG to set the MSB to read register */
@@ -362,12 +363,12 @@ class TMAG5170 {
         };
         float magnetic_coeff[3];
 
+        uint32_t exchangeFrame(uint32_t frame);
+        uint16_t readWithFrame(uint32_t frame);
+
     public:
         TMAG5170(void);
 
-        uint32_t generateCRC(uint32_t data);
-        int checkCRC(uint32_t received_frame);
-        uint32_t exchangeFrame(uint32_t frame);
         uint16_t readRegister(uint8_t offset, bool start_conversion_spi = false);
         void writeRegister(uint8_t offset, bool start_conversion_spi = false);
         uint16_t readERRORSTAT(void);

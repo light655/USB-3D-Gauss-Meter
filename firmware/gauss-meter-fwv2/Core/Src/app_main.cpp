@@ -116,8 +116,12 @@ void app_main(void) {
                 this_frame->S.Bx = myTMAG.readXRaw();
 #ifdef PROFILING
                 PROF0_LOW();
+                PROF1_HIGH();
 #endif
                 this_frame->S.By = myTMAG.readYRaw();
+#ifdef PROFILING
+                PROF1_LOW();
+#endif
                 this_frame->S.Bz = myTMAG.readZRaw();
 
                 if((i + 1) % USB_BATCH_SIZE == 0) {   // send batch of measurements through USB
