@@ -106,36 +106,30 @@ void app_main(void) {
                 while(!alert_flag && start_measurement_flag);   // wait for alert flag to be set by EXTI interrupt
                 if(!start_measurement_flag) break;
                 alert_flag = 0;    // reset alert flag
-#ifdef PROFILING
-                PROF0_HIGH();
-#endif
                 index = i % USB_BATCH_SIZE;
                 union measure_frame *this_frame = &writing_batch->frames[index];
 
                 this_frame->S.t1 = GetMicros() - t0;
+#ifdef PROFILING
+                PROF0_HIGH();
+#endif
                 this_frame->S.Bx = myTMAG.readXRaw();
+#ifdef PROFILING
+                PROF0_LOW();
+#endif
                 this_frame->S.By = myTMAG.readYRaw();
                 this_frame->S.Bz = myTMAG.readZRaw();
 
                 if((i + 1) % USB_BATCH_SIZE == 0) {   // send batch of measurements through USB
-#ifdef PROFILING
-                    PROF1_HIGH();
-#endif
                     writing_batch->count = USB_BATCH_SIZE;
                     uint16_t len = 1 + USB_BATCH_SIZE * sizeof(measure_frame);
                     while (CDC_Transmit_FS(&writing_batch->count, len) == USBD_BUSY);
                         // wait if the previous batch is still going out
                     which_batch ^= 1;   // switch to the other batch
                     writing_batch = &batches[which_batch];
-#ifdef PROFILING
-                    PROF1_LOW();
-#endif
                 }
 
                 i++;
-#ifdef PROFILING
-                PROF0_LOW();
-#endif
             }
 
             if((i % USB_BATCH_SIZE) != 0) {     // deal with remaining unsent data

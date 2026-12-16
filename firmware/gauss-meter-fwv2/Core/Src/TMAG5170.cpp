@@ -10,6 +10,7 @@
  */
 
 #include "TMAG5170.hpp"
+#include "profiling.h"
 #include "stm32f103xb.h"
 #include "stm32f1xx_hal_gpio.h"
 #include "stm32f1xx_hal_spi.h"
@@ -93,7 +94,13 @@ uint32_t TMAG5170::exchangeFrame(uint32_t frame) {
 uint16_t TMAG5170::readRegister(uint8_t offset, bool start_conversion_spi) {
     uint32_t sent_frame = ((uint32_t)offset | TMAG5170_READ_REG) << 24;
     if(start_conversion_spi) sent_frame |= START_CONVERSION;
+#ifdef PROFILING
+    PROF1_HIGH();
+#endif
     sent_frame |= generateCRC(sent_frame);
+#ifdef PROFILING
+    PROF1_LOW();
+#endif
 
     uint32_t received_frame;
     do {
