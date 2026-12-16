@@ -96,6 +96,13 @@ def test_first_measurement_sends_selected_rate(gui, fake_meter):
     assert fake_meter.commands[0][:2] == b"H\x01"
 
 
+def test_monitoring_requests_slowest_rate(gui, fake_meter):
+    """Monitoring always uses the slowest, least noisy rate (code 5, 312.5 sps)."""
+    gui.start_monitoring()
+
+    assert fake_meter.commands[0][:2] == b"H\x05"
+
+
 def test_reset_stops_logging(gui, fake_meter):
     gui.start_logging(count=10_000_000)
     gui.wait_until(lambda: fake_meter.commands, "client never sent a setting command")

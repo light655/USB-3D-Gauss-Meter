@@ -10,19 +10,20 @@ from PySide6.QtCore import QTime, QTimer, QObject, QThread, Signal, Slot, QEvent
 
 log = logging.getLogger("gauss-meter")
 
+SAMPLING_RATES = {
+    '10000 sps': 0,
+    '5000 sps': 1,
+    '2500 sps': 2,
+    '1250 sps': 3,
+    '625 sps': 4,
+    '312.5 sps': 5
+}
+
 class MainWindow(QMainWindow):
     port_list = []
     port_str_list = []
     port_name = None
 
-    SAMPLING_RATES = {
-        '10000 sps': 0,
-        '5000 sps': 1,
-        '2500 sps': 2,
-        '1250 sps': 3,
-        '625 sps': 4,
-        '312.5 sps': 5
-    }
     range = 0
     multiplier = [75 / 32768, 150 / 32768, 300 / 32768]
     busy_setting = False
@@ -50,7 +51,7 @@ class MainWindow(QMainWindow):
         self.sr_cbx_label = QLabel(self)
         self.sr_cbx_label.setText("Select sampling rate for logging:")
         self.sr_cbx = QComboBox(self)
-        for text, code in self.SAMPLING_RATES.items():
+        for text, code in SAMPLING_RATES.items():
             self.sr_cbx.addItem(text, code)
         self.sr_cbx.setCurrentText('2500 sps')  # Defaults to 2500 sps
 
@@ -228,15 +229,8 @@ class MainWindow(QMainWindow):
         else:
             self.port_name = self.port_list[index]
 
-        index = self.range_cbx.currentIndex()
-        self.range = index
-
-        if self.save_checkbox.checkState():
-            # only use selected sampling rate in logging mode
-            self.sampling_rate = self.sr_cbx.currentData()
-        else:
-            # use slowest sampling rate in monitoring mode
-            self.sampling_rate = self.SAMPLING_RATES['312.5 sps']
+        self.range = self.range_cbx.currentIndex()
+        self.sampling_rate = self.sr_cbx.currentData()
 
         return True
     
@@ -320,10 +314,6 @@ class MainWindow(QMainWindow):
         
         # start thread for receiving serial port data
         self.thread = QThread()
-        if self.save_checkbox.isChecked():
-            file_name = self.save_file
-        else:
-            file_name = None
         self.worker = MonitorWorker(self.port_name, measuring_range=self.range)
         self.worker.moveToThread(self.thread)
 
@@ -513,8 +503,8 @@ class MonitorWorker(QObject):
         self.multiplier = [75 / 32768, 150 / 32768, 300 / 32768]
         self.frame_size = 12
         
-        # In monitor mode, we request one sample at a time.
-        self.sampling_rate = 5
+        # In monitor mode, we request one sample at a time, the lowest sampling rate has the least noise
+        self.sampling_rate = SAMPLING_RATES["312.5 sps"]
         self.max_measurements = 1
 
     @Slot()
