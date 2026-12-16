@@ -52,6 +52,7 @@ class MainWindow(QMainWindow):
         self.sr_cbx = QComboBox(self)
         for text, code in self.SAMPLING_RATES.items():
             self.sr_cbx.addItem(text, code)
+        self.sr_cbx.setCurrentText('2500 sps')  # Defaults to 2500 sps
 
         # start, reset buttons
         self.start_button = QPushButton("Start")
