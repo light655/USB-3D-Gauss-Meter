@@ -74,7 +74,13 @@ uint32_t TMAG5170::exchangeFrame(uint32_t frame) {
     send_frame.data32 = __builtin_bswap32(frame);   // swap the bytes to match the order when viewed as array
 
     HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4, GPIO_PIN_RESET);
+#ifdef PROFILING
+    PROF1_HIGH();
+#endif
     HAL_SPI_TransmitReceive(&hspi1, send_frame.byte_arr, receive_frame.byte_arr, 4, 10);
+#ifdef PROFILING
+    PROF1_LOW();
+#endif
     HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4, GPIO_PIN_SET);
 
     // update ERROR_STAT, containing the first received byte and the upper 4 bits of the last received byte.
@@ -97,15 +103,9 @@ uint16_t TMAG5170::readRegister(uint8_t offset, bool start_conversion_spi) {
     sent_frame |= generateCRC(sent_frame);
 
     uint32_t received_frame;
-#ifdef PROFILING
-    PROF1_HIGH();
-#endif
     do {
         received_frame = exchangeFrame(sent_frame);
     } while(checkCRC(received_frame) != 0);
-#ifdef PROFILING
-    PROF1_LOW();
-#endif
 
     received_frame >>= 8;               // extract the middle two bytes for the register content
     received_frame &= 0xffff;
