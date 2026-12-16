@@ -104,18 +104,17 @@ void app_main(void) {
             struct usb_batch *writing_batch = &batches[which_batch];
             while(i < max_measurements && start_measurement_flag) {
                 while(!alert_flag && start_measurement_flag);   // wait for alert flag to be set by EXTI interrupt
+#ifdef PROFILING
+                PROF0_HIGH();
+#endif
                 if(!start_measurement_flag) break;
                 alert_flag = 0;    // reset alert flag
                 index = i % USB_BATCH_SIZE;
                 union measure_frame *this_frame = &writing_batch->frames[index];
 
                 this_frame->S.t1 = GetMicros() - t0;
-#ifdef PROFILING
-                PROF0_HIGH();
-#endif
                 this_frame->S.Bx = myTMAG.readXRaw();
 #ifdef PROFILING
-                PROF0_LOW();
                 PROF1_HIGH();
 #endif
                 this_frame->S.By = myTMAG.readYRaw();
@@ -134,6 +133,9 @@ void app_main(void) {
                 }
 
                 i++;
+#ifdef PROFILING
+                PROF0_LOW();
+#endif
             }
 
             if((i % USB_BATCH_SIZE) != 0) {     // deal with remaining unsent data
