@@ -90,7 +90,7 @@ def test_logging_writes_every_sample(gui):
 
 def test_first_measurement_sends_selected_rate(gui, fake_meter):
     """Regression test: the first measurement used to send 2500 sps for 5000 sps."""
-    gui.start_logging(count=10, rate_index=0)       # first item: 5000 sps
+    gui.start_logging(count=10, rate="5000 sps")
     gui.wait_until_stopped()
 
     assert fake_meter.commands[0][:2] == b"H\x01"

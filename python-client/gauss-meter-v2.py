@@ -15,7 +15,14 @@ class MainWindow(QMainWindow):
     port_str_list = []
     port_name = None
 
-    sampling_rate = 2       # default: 2500 sps
+    SAMPLING_RATES = {
+        '10000 sps': 0,
+        '5000 sps': 1,
+        '2500 sps': 2,
+        '1250 sps': 3,
+        '625 sps': 4,
+        '312.5 sps': 5
+    }
     range = 0
     multiplier = [75 / 32768, 150 / 32768, 300 / 32768]
     busy_setting = False
@@ -43,7 +50,8 @@ class MainWindow(QMainWindow):
         self.sr_cbx_label = QLabel(self)
         self.sr_cbx_label.setText("Select sampling rate for logging:")
         self.sr_cbx = QComboBox(self)
-        self.sr_cbx.addItems(['5000 sps', '2500 sps', '1250 sps', '625 sps', '312.5 sps'])
+        for text, code in self.SAMPLING_RATES.items():
+            self.sr_cbx.addItem(text, code)
 
         # start, reset buttons
         self.start_button = QPushButton("Start")
@@ -224,11 +232,10 @@ class MainWindow(QMainWindow):
 
         if self.save_checkbox.checkState():
             # only use selected sampling rate in logging mode
-            index = self.sr_cbx.currentIndex()
-            self.sampling_rate = index + 1
+            self.sampling_rate = self.sr_cbx.currentData()
         else:
             # use slowest sampling rate in monitoring mode
-            self.sampling_rate = 5
+            self.sampling_rate = self.SAMPLING_RATES['312.5 sps']
 
         return True
     

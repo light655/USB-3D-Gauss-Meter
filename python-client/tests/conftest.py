@@ -80,14 +80,15 @@ class Gui:
         self.window.start_button.click()
         self.wait_until(lambda: FakeMeter.commands, "client never sent a setting command")
 
-    def start_logging(self, count, rate_index=0):
+    def start_logging(self, count, rate="5000 sps"):
         path = os.path.join(tempfile.mkdtemp(), "log.csv")
         w = self.window
         w.save_checkbox.setChecked(True)
         w.save_file = path
         w.file_lineedit.setText(path)
         w.max_lineedit.setText(str(count))
-        w.sr_cbx.setCurrentIndex(rate_index)
+        w.sr_cbx.setCurrentText(rate)
+        assert w.sr_cbx.currentText() == rate, f"no sampling rate item {rate!r}"
         w.start_button.click()
         return path
 
