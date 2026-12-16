@@ -94,18 +94,18 @@ uint32_t TMAG5170::exchangeFrame(uint32_t frame) {
 uint16_t TMAG5170::readRegister(uint8_t offset, bool start_conversion_spi) {
     uint32_t sent_frame = ((uint32_t)offset | TMAG5170_READ_REG) << 24;
     if(start_conversion_spi) sent_frame |= START_CONVERSION;
+    sent_frame |= generateCRC(sent_frame);
+
+    uint32_t received_frame;
 #ifdef PROFILING
     PROF1_HIGH();
 #endif
-    sent_frame |= generateCRC(sent_frame);
-#ifdef PROFILING
-    PROF1_LOW();
-#endif
-
-    uint32_t received_frame;
     do {
         received_frame = exchangeFrame(sent_frame);
     } while(checkCRC(received_frame) != 0);
+#ifdef PROFILING
+    PROF1_LOW();
+#endif
 
     received_frame >>= 8;               // extract the middle two bytes for the register content
     received_frame &= 0xffff;
