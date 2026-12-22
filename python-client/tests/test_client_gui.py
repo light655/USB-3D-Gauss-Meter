@@ -72,6 +72,39 @@ def test_reset_keeps_logging_controls_disabled(gui):
     assert not gui.window.file_lineedit.isEnabled()
 
 
+# measuring range ---------------------------------------------------------
+
+# Range text, the code the firmware expects for it, and the real range in mT.
+# In the firmware, code 1 selects 300 mT and code 2 selects 150 mT.
+RANGE_CASES = [("75mT", 0, 75), ("150mT", 2, 150), ("300mT", 1, 300)]
+
+
+@pytest.mark.parametrize("text, code, full_scale", RANGE_CASES)
+def test_logging_range(gui, fake_meter, text, code, full_scale):
+    """Regression test: the 150 mT and 300 mT ranges used to be swapped."""
+    gui.window.range_cbx.setCurrentText(text)
+    path = gui.start_logging(count=10)
+    gui.wait_until_stopped("logging did not finish")
+
+    assert fake_meter.commands[0][2] == code
+    with open(path, newline="") as f:
+        rows = list(csv.reader(f))
+    assert rows[1][1] == f"{100 * full_scale / 32768:.2f}"      # the fake meter sends 100 counts
+
+
+@pytest.mark.parametrize("text, code, full_scale", RANGE_CASES)
+def test_monitoring_range(gui, fake_meter, text, code, full_scale):
+    """Regression test: the 150 mT and 300 mT ranges used to be swapped."""
+    gui.window.range_cbx.setCurrentText(text)
+    gui.start_monitoring()
+    samples = []
+    gui.window.worker.clock.connect(samples.append)
+    gui.wait_until(lambda: samples, "no sample arrived")
+
+    assert fake_meter.commands[0][2] == code
+    assert samples[0][0] == pytest.approx(100 * full_scale / 32768)
+
+
 # logging -----------------------------------------------------------------
 
 def test_logging_writes_every_sample(gui):

@@ -19,13 +19,23 @@ SAMPLING_RATES = {
     '312.5 sps': 5
 }
 
+# The firmware's range code 1 selects 300 mT and code 2 selects 150 mT.
+# Don't swap them in the firmware, or this client will be wrong on meters with older firmware.
+RANGES = {
+    '75mT': 0,
+    '150mT': 2,
+    '300mT': 1
+}
+
+# mT per count, indexed by range code
+RANGE_MULTIPLIERS = [75 / 32768, 300 / 32768, 150 / 32768]
+
 class MainWindow(QMainWindow):
     port_list = []
     port_str_list = []
     port_name = None
 
     range = 0
-    multiplier = [75 / 32768, 150 / 32768, 300 / 32768]
     busy_setting = False
     busy_measuring = False
     error_flag = False
@@ -45,7 +55,8 @@ class MainWindow(QMainWindow):
         self.range_cbx_label = QLabel(self)
         self.range_cbx_label.setText("Select measurement range:")
         self.range_cbx = QComboBox(self)
-        self.range_cbx.addItems(["75mT", "150mT", "300mT"])
+        for text, code in RANGES.items():
+            self.range_cbx.addItem(text, code)
 
         # Sampling rate selection combo box
         self.sr_cbx_label = QLabel(self)
@@ -229,7 +240,7 @@ class MainWindow(QMainWindow):
         else:
             self.port_name = self.port_list[index]
 
-        self.range = self.range_cbx.currentIndex()
+        self.range = self.range_cbx.currentData()
         self.sampling_rate = self.sr_cbx.currentData()
 
         return True
@@ -382,7 +393,7 @@ class SerialWorker(QObject):
         self.csv_batch_size = 10
         self.serial_batch_size = 64
         self.frame_size = 12
-        self.multiplier = [75 / 32768, 150 / 32768, 300 / 32768]
+        self.multiplier = RANGE_MULTIPLIERS
 
         self.port_name = port_name
         self.file_name = file_name
@@ -500,7 +511,7 @@ class MonitorWorker(QObject):
         self._timer = None
         self._stopped = False
         
-        self.multiplier = [75 / 32768, 150 / 32768, 300 / 32768]
+        self.multiplier = RANGE_MULTIPLIERS
         self.frame_size = 12
         
         # In monitor mode, we request one sample at a time, the lowest sampling rate has the least noise
