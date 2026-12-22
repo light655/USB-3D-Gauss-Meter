@@ -92,6 +92,7 @@ void app_main(void) {
             myTMAG.enableMagneticChannel(true, true, true);
             myTMAG.setOperatingMode(OPERATING_MODE_ActiveMeasureMode);
             myTMAG.enableAlertOutput(true);
+            alert_flag = 0;
 
 #ifndef PROFILING
             HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_SET); // measuring indicator
