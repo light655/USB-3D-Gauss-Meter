@@ -73,12 +73,13 @@ void app_main(void) {
                 myTMAG.setConversionAverage(CONV_AVG_32x);
             }
 
+            // The odd ordering is to maintain compatibility with previous version
             switch(range_byte) {
             case 0:
                 myTMAG.setMagneticRange(X_RANGE_75mT, Y_RANGE_75mT, Z_RANGE_75mT);
                 break;
             case 1:
-                myTMAG.setMagneticRange(X_RANGE_100mT, Y_RANGE_100mT, Z_RANGE_100mT);
+                myTMAG.setMagneticRange(X_RANGE_300mT, Y_RANGE_300mT, Z_RANGE_300mT);
                 break;
             case 2:
                 myTMAG.setMagneticRange(X_RANGE_150mT, Y_RANGE_150mT, Z_RANGE_150mT);
