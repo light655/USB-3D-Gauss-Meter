@@ -84,7 +84,8 @@ uint32_t GetMicros(void) {
     st = SysTick->VAL;
   } while(ms != HAL_GetTick());   // get new current ms if changed
 
-  uint32_t ticks_per_us = SystemCoreClock / 1e6;
+  // uint32_t ticks_per_us = SystemCoreClock / 1e6;
+  uint32_t ticks_per_us = SystemCoreClock / 1000000U;
 
   return (ms * 1000) + (load - st) / ticks_per_us;
     // load - st due to the systick timer counts downwards

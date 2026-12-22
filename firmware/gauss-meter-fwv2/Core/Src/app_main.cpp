@@ -114,15 +114,15 @@ void app_main(void) {
                 index = i % USB_BATCH_SIZE;
                 union measure_frame *this_frame = &writing_batch->frames[index];
 
-                this_frame->S.t1 = GetMicros() - t0;
-                this_frame->S.Bx = myTMAG.readXRaw();
 #ifdef PROFILING
                 PROF1_HIGH();
 #endif
-                this_frame->S.By = myTMAG.readYRaw();
+                this_frame->S.t1 = GetMicros() - t0;
 #ifdef PROFILING
                 PROF1_LOW();
 #endif
+                this_frame->S.Bx = myTMAG.readXRaw();
+                this_frame->S.By = myTMAG.readYRaw();
                 this_frame->S.Bz = myTMAG.readZRaw();
 
                 if((i + 1) % USB_BATCH_SIZE == 0) {   // send batch of measurements through USB
