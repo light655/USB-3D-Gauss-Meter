@@ -387,6 +387,10 @@ class SerialWorker(QObject):
 
     latest_data = [0, 0, 0]
 
+    # Give up when no new data arrives for this long.
+    # At the slowest rate, a full batch takes about 0.2 s.
+    data_timeout_s = 3
+
     def __init__(self, port_name, file_name, buadrate=115200, sampling_rate=0, measuring_range=0, max_measurements=1000):
         super().__init__()
         self.buffer = []
@@ -413,6 +417,7 @@ class SerialWorker(QObject):
     def run(self):
         f = None
         writer = None
+        timeout_message = None
         try:
             with serial.Serial(self.port_name, self.buadrate, timeout=0.1) as ser:
                 if self.file_name:
@@ -433,18 +438,34 @@ class SerialWorker(QObject):
 
                 # wait for confirmation from STM32
                 bytes_read = b"0"
+                deadline = time.monotonic() + self.data_timeout_s
                 while bytes_read != b"D" and not self._stop_requested:
+                    if time.monotonic() > deadline:
+                        timeout_message = "The meter didn't respond. Please check port selection."
+                        break
                     bytes_read = ser.read(1)
                     time.sleep(0.01)
-                log.debug("Setting confirmed.")
+                else:
+                    log.debug("Setting confirmed.")
 
                 i_batch = 0
+                n_received = 0
                 expected_bytes = min(self.max_measurements, self.serial_batch_size) * self.frame_size + 1
-                while not self._stop_requested and i_batch * self.serial_batch_size < self.max_measurements:
-                    while not self._stop_requested and ser.in_waiting < expected_bytes:
+                while not timeout_message and not self._stop_requested and i_batch * self.serial_batch_size < self.max_measurements:
+                    # wait for a whole batch, but give up if no new bytes arrive for too long
+                    bytes_waiting = ser.in_waiting
+                    deadline = time.monotonic() + self.data_timeout_s
+                    while not self._stop_requested and bytes_waiting < expected_bytes:
                         time.sleep(0.001)
+                        previous = bytes_waiting
+                        bytes_waiting = ser.in_waiting
+                        if bytes_waiting != previous:
+                            deadline = time.monotonic() + self.data_timeout_s
+                        elif time.monotonic() > deadline:
+                            timeout_message = f"The meter stopped sending data. Received {n_received} of {self.max_measurements} samples."
+                            break
 
-                    if self._stop_requested:
+                    if self._stop_requested or timeout_message:
                         ser.write(b"S")
                         break
 
@@ -468,6 +489,7 @@ class SerialWorker(QObject):
                         self.latest_data = [Bx, By, Bz]
 
                     i_batch += 1
+                    n_received += block_length
 
                     # write to CSV file if enabled
                     if writer and i_batch % self.csv_batch_size == 0:
@@ -492,6 +514,9 @@ class SerialWorker(QObject):
         finally:
             if f:
                 f.close()
+            if timeout_message:     # report it after the received samples are saved
+                log.warning(timeout_message)
+                self.error.emit(timeout_message)
             log.debug("Serial worker finished.")
             self.finished.emit()
 

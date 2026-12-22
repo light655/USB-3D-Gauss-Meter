@@ -22,17 +22,27 @@ class FakeMeter:
     - unplugged: set to "serial" or "termios" to make the port fail the way
       an unplugged device can.
     - fail_to_open: raise when the client opens the port.
+    - silent: never answer the setting command.
+    - stall_after: stop sending after this many frames, like a meter whose
+      last batch never arrives.
     - commands: every setting command the client sent.
+    - stop_count: how many times the client sent the stop command.
     """
     unplugged = None
     fail_to_open = False
+    silent = False
+    stall_after = None
     commands = []
+    stop_count = 0
 
     @classmethod
     def reset(cls):
         cls.unplugged = None
         cls.fail_to_open = False
+        cls.silent = False
+        cls.stall_after = None
         cls.commands = []
+        cls.stop_count = 0
 
     def __init__(self, port=None, baudrate=115200, timeout=None, **kwargs):
         if self.fail_to_open:
@@ -66,8 +76,12 @@ class FakeMeter:
             FakeMeter.commands.append(bytes(data))
             self._frames_left = int.from_bytes(data[3:7], "little")
             self._time_us = 0
-            self._buffer = b"D"
+            self._frames_sent = 0
+            self._buffer = b"" if self.silent else b"D"
+            if self.silent:
+                self._frames_left = 0
         elif data[:1] == b"S":
+            FakeMeter.stop_count += 1
             self._frames_left = 0
             self._buffer = b""
         return len(data)
@@ -75,6 +89,8 @@ class FakeMeter:
     def _fill(self):
         # create the next batch only when it's needed, so long measurements stay cheap
         if self._buffer[1:] or not self._frames_left:
+            return
+        if self.stall_after is not None and self._frames_sent >= self.stall_after:
             return
         count = min(BATCH_SIZE, self._frames_left)
         batch = bytearray([count])
@@ -85,6 +101,7 @@ class FakeMeter:
             batch += bytes(2)                    # padding
             self._time_us += 200
         self._frames_left -= count
+        self._frames_sent += count
         self._buffer += bytes(batch)
 
     @property

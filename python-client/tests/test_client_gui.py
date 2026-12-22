@@ -144,3 +144,39 @@ def test_reset_stops_logging(gui, fake_meter):
     gui.window.reset_button.click()
     gui.wait_until_stopped("logging did not stop")
     gui.assert_idle()
+
+
+def test_stalled_logging_saves_what_arrived(gui, client, fake_meter, monkeypatch):
+    """The last batch once never arrived from a real meter, and the client waited forever."""
+    monkeypatch.setattr(client.SerialWorker, "data_timeout_s", 0.3)
+    fake_meter.stall_after = 960
+    path = gui.start_logging(count=1000)
+    gui.wait_until_stopped("logging did not give up")
+    gui.wait_until(lambda: gui.boxes, "no error box")
+
+    gui.assert_idle()
+    assert len(gui.boxes) == 1
+    assert "960 of 1000" in gui.boxes[0][1]
+    assert fake_meter.stop_count == 1       # don't leave the meter measuring
+    with open(path, newline="") as f:
+        assert len(list(csv.reader(f))) - 1 == 960
+
+    # the next run must work without a reset
+    fake_meter.stall_after = None
+    gui.boxes.clear()
+    gui.start_logging(count=100)
+    gui.wait_until_stopped("logging did not finish")
+    assert gui.boxes == []
+
+
+def test_logging_from_silent_device(gui, client, fake_meter, monkeypatch):
+    """A device that never answers, such as a wrong port, must not hang the client."""
+    monkeypatch.setattr(client.SerialWorker, "data_timeout_s", 0.3)
+    fake_meter.silent = True
+    gui.start_logging(count=100)
+    gui.wait_until_stopped("logging did not give up")
+    gui.wait_until(lambda: gui.boxes, "no error box")
+
+    gui.assert_idle()
+    assert len(gui.boxes) == 1
+    assert "didn't respond" in gui.boxes[0][1]
