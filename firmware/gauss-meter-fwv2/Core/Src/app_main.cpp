@@ -1,5 +1,6 @@
 #include "main.h"
 #include "stm32f103xb.h"
+#include "stm32f1xx_hal.h"
 #include "stm32f1xx_hal_gpio.h"
 #include "stm32f1xx_hal_tim.h"
 #include "usbd_cdc_if.h"
@@ -107,7 +108,8 @@ void app_main(void) {
             HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_SET); // measuring indicator
 #endif
             uint32_t t;
-            int32_t timer_value, timer_value_prev;      // use int32_t to support substractions that could go negative
+            int32_t timer_value, timer_value_prev;      // use int32_t to support subtractions that could go negative
+            uint32_t tick_value, tick_value_prev;       // record ticks with HAL_GetTick() to detect lost samples if USB stalls
             HAL_TIM_IC_Start(&htim2, TIM_CHANNEL_4);    // start timer 2 in input capture mode
             TIM2->SR = ~(TIM_SR_CC4IF_Msk | TIM_SR_CC4OF_Msk);
                 // clear the input capture interrupt and overcapture flags from the previous run
@@ -132,14 +134,24 @@ void app_main(void) {
                 if (i == 0) {
                     t = 0;
                     timer_value_prev = TIM2->CCR4;      // read CCR4 (clears CC4IF automatically)
+                    tick_value_prev = HAL_GetTick();
                 } else {
                     timer_value = TIM2->CCR4;           // read CCR4 (clears CC4IF automatically)
-                    if (timer_value - timer_value_prev < 0) {
-                        t += timer_value + 65536 - timer_value_prev;
-                    } else {
-                        t += timer_value - timer_value_prev;
-                    }
+                    tick_value = HAL_GetTick();
+
+                    int timer_step = timer_value - timer_value_prev;
+                    if (timer_step < 0) timer_step += 65536;
+                        // + 65536 if the timer wraps
+
+                    int tick_step_us = (tick_value - tick_value_prev) * 1000;
+                    int cycles_lost = (tick_step_us - timer_step + 32768) / 65536;
+                        // (tick_step_us - timer_step) calculates the rough time corresponding to the number of full timer wraps
+                        // then, round the number of wraps to the nearest integer
+
+                    t += timer_step + 65536 * cycles_lost;
+
                     timer_value_prev = timer_value;
+                    tick_value_prev = tick_value;
                 }
                 this_frame->S.t1 = t;
 #ifdef PROFILING
