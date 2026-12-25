@@ -19,6 +19,9 @@ SAMPLING_RATES = {
     '312.5 sps': 5
 }
 
+# nominal time between samples in us, indexed by rate code
+SAMPLE_PERIODS_US = [100, 200, 400, 800, 1600, 3200]
+
 # The firmware's range code 1 selects 300 mT and code 2 selects 150 mT.
 # Don't swap them in the firmware, or this client will be wrong on meters with older firmware.
 RANGES = {
@@ -407,11 +410,33 @@ class SerialWorker(QObject):
         self.max_measurements = max_measurements
         self._stop_requested = False
 
+        self.period_us = SAMPLE_PERIODS_US[sampling_rate]
+        self.previous_time = None
+        self.samples_lost = 0
+        self.gap_count = 0
+        self.first_gap_time = 0
+
         # We emit display updates from within the serial read loop.
         # A QTimer would not fire reliably while run() blocks the thread's event loop.
     
     def stop(self):
         self._stop_requested = True
+
+    def check_for_gap(self, t1):
+        # The meter loses samples when it can't send them fast enough, which leaves a gap in the timestamps.
+        if self.previous_time is not None:
+            step = (t1 - self.previous_time) & 0xFFFFFFFF       # the 32-bit time wraps after 71 minutes
+            lost = round(step / self.period_us) - 1
+            if lost > 0:
+                self.gap_count += 1
+                self.samples_lost += lost
+                if self.gap_count == 1:     # report the first gap now, and the total at the end if there are more
+                    self.first_gap_time = self.previous_time
+                    message = (f"Samples were lost at {self.previous_time / 1e6:.3f} s (about {lost}). Logging continues.\n"
+                               "Try a lower sampling rate, or close other programs.")
+                    log.warning(message)
+                    self.error.emit(message)
+        self.previous_time = t1
 
     @Slot()
     def run(self):
@@ -452,14 +477,15 @@ class SerialWorker(QObject):
                 n_received = 0
                 expected_bytes = min(self.max_measurements, self.serial_batch_size) * self.frame_size + 1
                 while not timeout_message and not self._stop_requested and i_batch * self.serial_batch_size < self.max_measurements:
-                    # wait for a whole batch, but give up if no new bytes arrive for too long
-                    bytes_waiting = ser.in_waiting
+                    # Read a whole batch, but give up if no new bytes arrive for too long.
+                    # Read the bytes as they arrive instead of waiting for in_waiting to reach a whole batch:
+                    # after a stall, Linux keeps the port paused until the waiting bytes are read.
+                    raw_data = b""
                     deadline = time.monotonic() + self.data_timeout_s
-                    while not self._stop_requested and bytes_waiting < expected_bytes:
-                        time.sleep(0.001)
-                        previous = bytes_waiting
-                        bytes_waiting = ser.in_waiting
-                        if bytes_waiting != previous:
+                    while not self._stop_requested and len(raw_data) < expected_bytes:
+                        new_data = ser.read(expected_bytes - len(raw_data))     # returns after 0.1 s at the latest
+                        if new_data:
+                            raw_data += new_data
                             deadline = time.monotonic() + self.data_timeout_s
                         elif time.monotonic() > deadline:
                             timeout_message = f"The meter stopped sending data. Received {n_received} of {self.max_measurements} samples."
@@ -470,10 +496,6 @@ class SerialWorker(QObject):
                         break
 
                     log.debug("ser.in_waiting=%d", ser.in_waiting)
-                    raw_data = ser.read(expected_bytes)
-                    if len(raw_data) < expected_bytes:
-                        log.warning("Short read (%d of %d bytes), stopping.", len(raw_data), expected_bytes)
-                        break
 
                     # +1 for block length info at 0th byte
                     block_length = raw_data[0]
@@ -485,6 +507,7 @@ class SerialWorker(QObject):
                         Bx = int.from_bytes(raw_data[block_begin + 4 : block_begin + 6], "little", signed=True) * self.multiplier[self.measuring_range]
                         By = int.from_bytes(raw_data[block_begin + 6 : block_begin + 8], "little", signed=True) * self.multiplier[self.measuring_range]
                         Bz = int.from_bytes(raw_data[block_begin + 8 : block_begin + 10], "little", signed=True) * self.multiplier[self.measuring_range]
+                        self.check_for_gap(t1)
                         self.buffer.append([f"{t1}", f"{Bx:.2f}", f"{By:.2f}", f"{Bz:.2f}"])
                         self.latest_data = [Bx, By, Bz]
 
@@ -517,6 +540,11 @@ class SerialWorker(QObject):
             if timeout_message:     # report it after the received samples are saved
                 log.warning(timeout_message)
                 self.error.emit(timeout_message)
+            if self.gap_count > 1:      # the first gap was reported when it was found
+                message = (f"Samples were lost in {self.gap_count} places (about {self.samples_lost} in total). "
+                           f"The first was at {self.first_gap_time / 1e6:.3f} s.")
+                log.warning(message)
+                self.error.emit(message)
             log.debug("Serial worker finished.")
             self.finished.emit()
 

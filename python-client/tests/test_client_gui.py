@@ -180,3 +180,73 @@ def test_logging_from_silent_device(gui, client, fake_meter, monkeypatch):
     gui.assert_idle()
     assert len(gui.boxes) == 1
     assert "didn't respond" in gui.boxes[0][1]
+
+
+@pytest.mark.parametrize("gaps, messages", [
+    ({100: 200}, ["Samples were lost at 0.020 s (about 1)"]),
+    ({100: 200, 150: 2_000_000}, ["Samples were lost at 0.020 s (about 1)",
+                                  "Samples were lost in 2 places (about 10001 in total). The first was at 0.020 s"]),
+])
+def test_lost_samples_show_an_error(gui, fake_meter, gaps, messages):
+    """The meter loses samples when the computer stops reading for too long."""
+    fake_meter.gaps = gaps
+    path = gui.start_logging(count=200)
+    gui.wait_until_stopped("logging did not finish")
+    gui.wait_until(lambda: len(gui.boxes) >= len(messages), "missing error box")
+    gui.process_events(0.1)
+
+    gui.assert_idle()
+    assert len(gui.boxes) == len(messages)      # not one per gap
+    for (kind, text), message in zip(gui.boxes, messages):
+        assert kind == "critical"
+        assert message in text
+    with open(path, newline="") as f:
+        assert len(list(csv.reader(f))) - 1 == 200      # everything that arrived is saved
+
+    # the next run starts from zero
+    fake_meter.gaps = {}
+    gui.boxes.clear()
+    gui.start_logging(count=100)
+    gui.wait_until_stopped("logging did not finish")
+    assert gui.boxes == []
+
+
+def test_lost_samples_are_reported_while_logging(gui, fake_meter):
+    """The error must not wait for the end of the run, and must not stop it."""
+    fake_meter.gaps = {100: 200}
+    gui.start_logging(count=10_000_000)
+    gui.wait_until(lambda: gui.boxes, "no error box during the run")
+    assert gui.window.busy_measuring
+
+    gui.window.reset_button.click()
+    gui.wait_until_stopped("logging did not stop")
+    gui.process_events(0.1)
+    gui.assert_idle()
+    assert len(gui.boxes) == 1
+
+
+@pytest.mark.parametrize("gaps, start_time_us", [
+    ({100: 80}, 0),                     # a late timestamp, like the jitter of older firmware
+    ({}, 2**32 - 10_000),               # the 32-bit time wraps during the run
+])
+def test_no_false_lost_sample_error(gui, fake_meter, gaps, start_time_us):
+    fake_meter.gaps = gaps
+    fake_meter.start_time_us = start_time_us
+    gui.start_logging(count=200)
+    gui.wait_until_stopped("logging did not finish")
+    gui.process_events(0.1)
+
+    assert gui.boxes == []
+
+
+def test_logging_reads_partial_batches(gui, client, fake_meter, monkeypatch):
+    """Regression test: after a freeze, the client used to wait forever for a whole batch to be ready."""
+    monkeypatch.setattr(client.SerialWorker, "data_timeout_s", 0.3)
+    fake_meter.ready_limit = 384
+    path = gui.start_logging(count=200)
+    gui.wait_until_stopped("logging did not finish")
+    gui.process_events(0.1)
+
+    assert gui.boxes == []
+    with open(path, newline="") as f:
+        assert len(list(csv.reader(f))) - 1 == 200

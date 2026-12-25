@@ -25,6 +25,11 @@ class FakeMeter:
     - silent: never answer the setting command.
     - stall_after: stop sending after this many frames, like a meter whose
       last batch never arrives.
+    - gaps: {frame number: us}, extra time before that frame, like a meter
+      that lost samples because the computer stopped reading.
+    - start_time_us: time of the first frame.
+    - ready_limit: at most this many bytes are ready at once, and more come only
+      after they are read, like a Linux port after a stall.
     - commands: every setting command the client sent.
     - stop_count: how many times the client sent the stop command.
     """
@@ -32,6 +37,9 @@ class FakeMeter:
     fail_to_open = False
     silent = False
     stall_after = None
+    gaps = {}
+    start_time_us = 0
+    ready_limit = None
     commands = []
     stop_count = 0
 
@@ -41,6 +49,9 @@ class FakeMeter:
         cls.fail_to_open = False
         cls.silent = False
         cls.stall_after = None
+        cls.gaps = {}
+        cls.start_time_us = 0
+        cls.ready_limit = None
         cls.commands = []
         cls.stop_count = 0
 
@@ -75,7 +86,7 @@ class FakeMeter:
         if data[:1] == b"H":
             FakeMeter.commands.append(bytes(data))
             self._frames_left = int.from_bytes(data[3:7], "little")
-            self._time_us = 0
+            self._time_us = self.start_time_us
             self._frames_sent = 0
             self._buffer = b"" if self.silent else b"D"
             if self.silent:
@@ -94,8 +105,9 @@ class FakeMeter:
             return
         count = min(BATCH_SIZE, self._frames_left)
         batch = bytearray([count])
-        for _ in range(count):
-            batch += self._time_us.to_bytes(4, "little")
+        for i in range(count):
+            self._time_us += self.gaps.get(self._frames_sent + i, 0)
+            batch += (self._time_us & 0xFFFFFFFF).to_bytes(4, "little")
             for raw in (100, -100, 0):          # Bx, By, Bz in raw counts
                 batch += raw.to_bytes(2, "little", signed=True)
             batch += bytes(2)                    # padding
@@ -108,11 +120,13 @@ class FakeMeter:
     def in_waiting(self):
         self._check_plugged_in()
         self._fill()
-        return len(self._buffer)
+        return len(self._buffer[:self.ready_limit])
 
     def read(self, size=1):
         self._check_plugged_in()
         self._fill()
+        if self.ready_limit is not None:
+            size = min(size, self.ready_limit)
         data, self._buffer = self._buffer[:size], self._buffer[size:]
         return data
 
