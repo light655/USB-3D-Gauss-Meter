@@ -1,5 +1,7 @@
 #include "main.h"
+#include "stm32f103xb.h"
 #include "stm32f1xx_hal_gpio.h"
+#include "stm32f1xx_hal_tim.h"
 #include "usbd_cdc_if.h"
 #include "TMAG5170.hpp"
 #include "profiling.h"
@@ -8,6 +10,14 @@
 #include <cstdio>
 #include <cstring>
 #include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+    extern TIM_HandleTypeDef htim2;
+#ifdef __cplusplus
+}
+#endif
 
 union measure_frame {   // frame to hold 1 measurement data
     struct {
@@ -35,7 +45,6 @@ extern uint16_t usb_rx_buf_len;
 extern uint8_t usb_rx_flag;
 
 extern volatile uint8_t start_measurement_flag;
-extern volatile uint8_t alert_flag;
 
 void app_main(void) {
     TMAG5170 myTMAG;
@@ -93,31 +102,46 @@ void app_main(void) {
             myTMAG.enableMagneticChannel(true, true, true);
             myTMAG.setOperatingMode(OPERATING_MODE_ActiveMeasureMode);
             myTMAG.enableAlertOutput(true);
-            alert_flag = 0;
 
 #ifndef PROFILING
             HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_SET); // measuring indicator
 #endif
-            uint32_t t0 = GetMicros();
+            uint32_t t;
+            int32_t timer_value, timer_value_prev;      // use int32_t to support substractions that could go negative
+            HAL_TIM_IC_Start(&htim2, TIM_CHANNEL_4);    // start timer 2 in input capture mode
+            TIM2->SR = ~(TIM_SR_CC4IF_Msk | TIM_SR_CC4OF_Msk);
+                // clear the input capture interrupt and overcapture flags from the previous run
 
             int i = 0;
             int index;
             int which_batch = 0;
             struct usb_batch *writing_batch = &batches[which_batch];
             while(i < max_measurements && start_measurement_flag) {
-                while(!alert_flag && start_measurement_flag);   // wait for alert flag to be set by EXTI interrupt
+                while(!(TIM2->SR & TIM_SR_CC4IF_Msk) && start_measurement_flag);
+                    // wait for timer input capture flag, which is triggered by the falling edge of the alert pin
 #ifdef PROFILING
                 PROF0_HIGH();
 #endif
                 if(!start_measurement_flag) break;
-                alert_flag = 0;    // reset alert flag
                 index = i % USB_BATCH_SIZE;
                 union measure_frame *this_frame = &writing_batch->frames[index];
 
 #ifdef PROFILING
                 PROF1_HIGH();
 #endif
-                this_frame->S.t1 = GetMicros() - t0;
+                if (i == 0) {
+                    t = 0;
+                    timer_value_prev = TIM2->CCR4;      // read CCR4 (clears CC4IF automatically)
+                } else {
+                    timer_value = TIM2->CCR4;           // read CCR4 (clears CC4IF automatically)
+                    if (timer_value - timer_value_prev < 0) {
+                        t += timer_value + 65536 - timer_value_prev;
+                    } else {
+                        t += timer_value - timer_value_prev;
+                    }
+                    timer_value_prev = timer_value;
+                }
+                this_frame->S.t1 = t;
 #ifdef PROFILING
                 PROF1_LOW();
 #endif
@@ -150,6 +174,8 @@ void app_main(void) {
             myTMAG.enableMagneticChannel(false, false, false);
             myTMAG.setOperatingMode(OPERATING_MODE_ConfigurationMode);
             myTMAG.enableAlertOutput(false);
+
+            HAL_TIM_IC_Stop(&htim2, TIM_CHANNEL_4);
 
 #ifndef PROFILING
             HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_RESET);   // turn off measuring indicator
