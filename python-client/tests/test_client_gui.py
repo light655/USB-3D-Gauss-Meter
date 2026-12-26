@@ -169,6 +169,41 @@ def test_stalled_logging_saves_what_arrived(gui, client, fake_meter, monkeypatch
     assert gui.boxes == []
 
 
+def test_unplug_while_logging_saves_what_arrived(gui, fake_meter):
+    """Regression test: up to 639 samples used to be lost when the meter was unplugged."""
+    fake_meter.unplug_after = 960           # not a multiple of the 640 samples written at once
+    path = gui.start_logging(count=5000)
+    gui.wait_until_stopped("logging did not stop")
+    gui.wait_until(lambda: gui.boxes, "no error box")
+    gui.process_events(0.1)
+
+    gui.assert_idle()
+    assert len(gui.boxes) == 1
+    assert "Lost connection" in gui.boxes[0][1]
+    assert "960 of 5000" in gui.boxes[0][1]
+    with open(path, newline="") as f:
+        rows = list(csv.reader(f))[1:]
+    assert [int(row[0]) for row in rows] == [i * 200 for i in range(960)]       # all, once, in order
+
+    # the next run must work without a reset
+    fake_meter.unplug_after = None
+    gui.boxes.clear()
+    gui.start_logging(count=100)
+    gui.wait_until_stopped("logging did not finish")
+    assert gui.boxes == []
+
+
+def test_logging_to_port_that_cannot_be_opened(gui, fake_meter):
+    fake_meter.fail_to_open = True
+    gui.start_logging(count=100)
+    gui.wait_until_stopped("logging did not give up")
+    gui.wait_until(lambda: gui.boxes, "no error box")
+
+    gui.assert_idle()
+    assert len(gui.boxes) == 1
+    assert "check port selection" in gui.boxes[0][1]
+
+
 def test_logging_from_silent_device(gui, client, fake_meter, monkeypatch):
     """A device that never answers, such as a wrong port, must not hang the client."""
     monkeypatch.setattr(client.SerialWorker, "data_timeout_s", 0.3)

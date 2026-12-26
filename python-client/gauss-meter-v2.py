@@ -442,7 +442,8 @@ class SerialWorker(QObject):
     def run(self):
         f = None
         writer = None
-        timeout_message = None
+        failure_message = None
+        n_received = 0
         try:
             with serial.Serial(self.port_name, self.buadrate, timeout=0.1) as ser:
                 if self.file_name:
@@ -466,7 +467,7 @@ class SerialWorker(QObject):
                 deadline = time.monotonic() + self.data_timeout_s
                 while bytes_read != b"D" and not self._stop_requested:
                     if time.monotonic() > deadline:
-                        timeout_message = "The meter didn't respond. Please check port selection."
+                        failure_message = "The meter didn't respond. Please check port selection."
                         break
                     bytes_read = ser.read(1)
                     time.sleep(0.01)
@@ -474,9 +475,8 @@ class SerialWorker(QObject):
                     log.debug("Setting confirmed.")
 
                 i_batch = 0
-                n_received = 0
                 expected_bytes = min(self.max_measurements, self.serial_batch_size) * self.frame_size + 1
-                while not timeout_message and not self._stop_requested and i_batch * self.serial_batch_size < self.max_measurements:
+                while not failure_message and not self._stop_requested and i_batch * self.serial_batch_size < self.max_measurements:
                     # Read a whole batch, but give up if no new bytes arrive for too long.
                     # Read the bytes as they arrive instead of waiting for in_waiting to reach a whole batch:
                     # after a stall, Linux keeps the port paused until the waiting bytes are read.
@@ -488,14 +488,12 @@ class SerialWorker(QObject):
                             raw_data += new_data
                             deadline = time.monotonic() + self.data_timeout_s
                         elif time.monotonic() > deadline:
-                            timeout_message = f"The meter stopped sending data. Received {n_received} of {self.max_measurements} samples."
+                            failure_message = f"The meter stopped sending data. Received {n_received} of {self.max_measurements} samples."
                             break
 
-                    if self._stop_requested or timeout_message:
+                    if self._stop_requested or failure_message:
                         ser.write(b"S")
                         break
-
-                    log.debug("ser.in_waiting=%d", ser.in_waiting)
 
                     # +1 for block length info at 0th byte
                     block_length = raw_data[0]
@@ -533,13 +531,23 @@ class SerialWorker(QObject):
 
         except Exception:
             log.exception("Logging failed")
-            self.error.emit("Something went wrong. Please check port selection.")
+            failure_message = "Something went wrong. Please check port selection."
+            if n_received:      # it worked at first, so the meter was probably unplugged
+                failure_message = (f"Lost connection to {self.port_name}. "
+                                   f"Received {n_received} of {self.max_measurements} samples.")
+                if writer:      # save the samples that weren't written yet
+                    try:
+                        writer.writerows(self.buffer)
+                        self.buffer.clear()
+                    except OSError:
+                        log.exception("Saving the last samples failed")
+                        failure_message = f"Could not write to {self.file_name}."
         finally:
             if f:
                 f.close()
-            if timeout_message:     # report it after the received samples are saved
-                log.warning(timeout_message)
-                self.error.emit(timeout_message)
+            if failure_message:     # report it after the received samples are saved
+                log.warning(failure_message)
+                self.error.emit(failure_message)
             if self.gap_count > 1:      # the first gap was reported when it was found
                 message = (f"Samples were lost in {self.gap_count} places (about {self.samples_lost} in total). "
                            f"The first was at {self.first_gap_time / 1e6:.3f} s.")

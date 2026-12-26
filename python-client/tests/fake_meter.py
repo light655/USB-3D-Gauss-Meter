@@ -22,6 +22,7 @@ class FakeMeter:
     - unplugged: set to "serial" or "termios" to make the port fail the way
       an unplugged device can.
     - fail_to_open: raise when the client opens the port.
+    - unplug_after: the port fails after this many frames.
     - silent: never answer the setting command.
     - stall_after: stop sending after this many frames, like a meter whose
       last batch never arrives.
@@ -34,6 +35,7 @@ class FakeMeter:
     - stop_count: how many times the client sent the stop command.
     """
     unplugged = None
+    unplug_after = None
     fail_to_open = False
     silent = False
     stall_after = None
@@ -46,6 +48,7 @@ class FakeMeter:
     @classmethod
     def reset(cls):
         cls.unplugged = None
+        cls.unplug_after = None
         cls.fail_to_open = False
         cls.silent = False
         cls.stall_after = None
@@ -63,6 +66,7 @@ class FakeMeter:
         self._buffer = b""
         self._frames_left = 0
         self._time_us = 0
+        self._frames_sent = 0
 
     def __enter__(self):
         return self
@@ -71,7 +75,8 @@ class FakeMeter:
         self.close()
 
     def _check_plugged_in(self):
-        if self.unplugged == "serial":
+        all_read = self.unplug_after is not None and self._frames_sent >= self.unplug_after and not self._buffer
+        if self.unplugged == "serial" or all_read:
             raise serial.SerialException("write failed: [Errno 5] Input/output error")
 
     def reset_input_buffer(self):
